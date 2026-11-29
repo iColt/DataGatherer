@@ -1,10 +1,8 @@
-
-name: Website Monitor
+name: EuroJackpot Monitor
 
 on:
   schedule:
-    # Tuesday and Friday at 10:00 Warsaw time
-    - cron: "0 9 * * 2,5"
+    - cron: "0 9 * * 1,4"
 
   workflow_dispatch:
 
@@ -26,8 +24,7 @@ jobs:
 
       - name: Run monitor
         env:
+          LOTTO_API_KEY: ${{ secrets.LOTTO_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TARGET_URL: ${{ secrets.TARGET_URL }}
-          CSS_SELECTOR: ${{ secrets.CSS_SELECTOR }}
         run: python monitor.py
