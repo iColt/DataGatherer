@@ -1,53 +1,81 @@
 
 import os
-import re
 import requests
-from bs4 import BeautifulSoup
 from decimal import Decimal
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 
-def get_amount():
-    url = os.environ["TARGET_URL"]
-    selector = os.environ["CSS_SELECTOR"]
+LOTTO_API_URL = (
+    "https://developers.lotto.pl/api/open/v1/"
+    "lotteries/info/game-jackpot"
+)
+
+LOTTO_GAME_TYPE = "EuroJackpot"
+
+
+def get_jackpot():
+    api_key = os.environ["LOTTO_API_KEY"]
+
+    headers = {
+        "Accept": "application/json",
+        "secret": api_key
+    }
+
+    params = {
+        "gameType": LOTTO_GAME_TYPE
+    }
 
     response = requests.get(
-        url,
-        timeout=30,
-        headers={
-            "User-Agent": "Mozilla/5.0 (compatible; PersonalMonitor/1.0)"
-        }
+        LOTTO_API_URL,
+        headers=headers,
+        params=params,
+        timeout=30
     )
 
-    response.raise_for_status()
+    if not response.ok:
+        raise RuntimeError(
+            f"LOTTO API error: HTTP {response.status_code}. "
+            f"Response: {response.text[:1000]}"
+        )
 
-    soup = BeautifulSoup(response.text, "html.parser")
+    data = response.json()
 
-    element = soup.select_one(selector)
+    if not isinstance(data, dict):
+        raise ValueError("Unexpected LOTTO API response format")
 
-    if element is None:
-        raise ValueError(f"Element not found: {selector}")
+    jackpot_value = data.get("jackpotValue")
 
-    text = element.get_text(strip=True)
+    if jackpot_value is None:
+        raise ValueError(
+            f"jackpotValue missing in API response: {data}"
+        )
 
-    # Extract numeric value
-    cleaned = re.sub(r"[^\d.,\-]", "", text)
+    amount = Decimal(str(jackpot_value))
 
-    # Example: 12,458.72 -> 12458.72
-    cleaned = cleaned.replace(",", "")
+    if not amount.is_finite() or amount <= 0:
+        raise ValueError(f"Invalid jackpot value: {amount}")
 
-    amount = Decimal(cleaned)
+    return {
+        "amount": amount,
+        "closest_draw": data.get("closestDraw"),
+        "jackpot_plus": data.get("jackpotPlusValue"),
+        "raw_response": data
+    }
 
-    if amount < 0:
-        raise ValueError("Amount cannot be negative")
 
-    return text, amount
+def format_amount(amount):
+    return f"{amount:,.0f}".replace(",", " ")
 
 
 def send_telegram_message(message):
     bot_token = os.environ["TELEGRAM_BOT_TOKEN"]
     chat_id = os.environ["TELEGRAM_CHAT_ID"]
 
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    url = (
+        f"https://api.telegram.org/"
+        f"bot{bot_token}/sendMessage"
+    )
 
     response = requests.post(
         url,
@@ -63,21 +91,34 @@ def send_telegram_message(message):
     result = response.json()
 
     if not result.get("ok"):
-        raise RuntimeError("Telegram API returned an error")
+        raise RuntimeError(
+            f"Telegram API error: {result}"
+        )
 
 
 def main():
-    text, amount = get_amount()
+    jackpot = get_jackpot()
+
+    amount = jackpot["amount"]
+    closest_draw = jackpot["closest_draw"]
+
+    current_time = datetime.now(
+        ZoneInfo("Europe/Warsaw")
+    ).strftime("%d.%m.%Y %H:%M")
 
     message = (
-        "📊 Website Monitor\n\n"
-        f"💰 Current amount: {text}\n"
-        f"🔢 Parsed value: {amount}"
+        "🎰 EUROJACKPOT\n\n"
+        f"💰 Jackpot: {format_amount(amount)} zł\n"
+        f"📅 Next draw: {closest_draw or 'N/A'}\n\n"
+        f"🕐 Updated: {current_time}\n"
+        "🔗 https://www.lotto.pl/eurojackpot"
     )
 
     print(message)
 
     send_telegram_message(message)
+
+    print("Telegram notification sent successfully.")
 
 
 if __name__ == "__main__":
